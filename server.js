@@ -115,6 +115,14 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     if (++ws.msgs > 60 * 5) return;                          // crude flood guard, reset every 5 s below
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'getgame') {                       // fallback delivery of game.html over the socket (when plain fetch is blocked)
+      fs.readFile(path.join(__dirname, 'game.html'), 'utf8', (err, txt) => {
+        if (err || ws.readyState !== 1) return;
+        const CH = 120000, n = Math.ceil(txt.length / CH);
+        for (let i = 0; i < n; i++) ws.send(JSON.stringify({ t: 'g', i, n, d: txt.slice(i * CH, (i + 1) * CH) }));
+      });
+      return;
+    }
     if (m.t === 'hello' && !ws.room) {
       const room = findRoom();
       if (!room) return send(ws, { t: 'full' });

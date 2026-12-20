@@ -5,35 +5,56 @@
 <body><div><b>TAGGAD</b><small id="m">Getting the latest version...</small></div>
 <script>
 (function(){
-  var q=new URLSearchParams(location.search).get('src');
+  var qs=new URLSearchParams(location.search),q=qs.get('src');
   var SRC=q||(/onrender\.com$/.test(location.hostname)?'/game':'https://taggad-server.onrender.com/game');
+  var WS=qs.get('ws')||(function(){var u=new URL(SRC,location.href);return (u.protocol==='https:'?'wss://':'ws://')+u.host})();
   var KEY='taggad_cache_v1',m=document.getElementById('m'),started=false;
   function run(html){ if(started)return; started=true; document.open(); document.write(html); document.close(); }
   function cached(){ try{return localStorage.getItem(KEY)}catch(e){return null} }
-  var have=cached(), t0=Date.now(), stop=false;
-  function once(){
-    return fetch(SRC+(SRC.indexOf('?')<0?'?':'&')+'t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text()}).then(function(h){
-      if(h.length<10000)throw new Error('bad');
-      try{localStorage.setItem(KEY,h)}catch(e){}
-      return h;
+  var have=cached(), t0=Date.now(), stop=false, why={f:'',w:''};
+  function save(h){ if(h.length<10000)throw new Error('bad file'); try{localStorage.setItem(KEY,h)}catch(e){} return h; }
+  // way 1: plain download
+  function viaFetch(){
+    return fetch(SRC+(SRC.indexOf('?')<0?'?':'&')+'t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text()}).then(save)
+      .catch(function(e){why.f=String(e&&e.message||e);throw e});
+  }
+  // way 2: the same file over the game's own websocket (works where plain downloads are filtered)
+  function viaSocket(){
+    return new Promise(function(ok,fail){
+      var parts=[],got=0,done=false,w;
+      try{w=new WebSocket(WS)}catch(e){why.w='bad address';return fail()}
+      var to=setTimeout(function(){if(!done){done=true;why.w='timed out';try{w.close()}catch(e){}fail()}},45000);
+      w.onopen=function(){w.send(JSON.stringify({t:'getgame'}))};
+      w.onmessage=function(e){var d;try{d=JSON.parse(e.data)}catch(_){return}
+        if(d.t==='g'){parts[d.i]=d.d;got++;if(got===d.n&&!done){done=true;clearTimeout(to);try{w.close()}catch(x){}try{ok(save(parts.join('')))}catch(x){why.w='bad file';fail()}}}};
+      w.onclose=w.onerror=function(){if(!done){done=true;clearTimeout(to);why.w=why.w||'could not open';fail()}};
     });
   }
-  // a sleeping free server answers with errors or nothing for a minute or two: keep retrying instead of giving up
   function fresh(){
     return new Promise(function(ok,fail){
-      var n=0;
       (function go(){
-        once().then(ok,function(){ n++; if(stop||Date.now()-t0>240000){fail();return} setTimeout(go,3000) });
+        viaFetch().then(ok,function(){
+          if(stop)return fail();
+          viaSocket().then(ok,function(){
+            if(stop||Date.now()-t0>240000)return fail();
+            setTimeout(go,3000);
+          });
+        });
       })();
     });
+  }
+  function status(){
+    var s=Math.round((Date.now()-t0)/1000),t='Waking the game server... '+s+'s (it sleeps when nobody plays, the first load can take a minute or two)';
+    if(s>20&&(why.f||why.w))t+='\n\ndownload: '+(why.f||'ok')+'   socket: '+(why.w||'ok');
+    m.textContent=t;m.style.whiteSpace='pre-line';
   }
   var f=fresh();
   if(have){
     var tm=setTimeout(function(){stop=true;run(have)},5000);
     f.then(function(h){clearTimeout(tm);run(h)},function(){clearTimeout(tm);run(have)});
   }else{
-    var tick=setInterval(function(){m.textContent='Waking the game server... '+Math.round((Date.now()-t0)/1000)+'s (it sleeps when nobody plays, first load can take a minute or two)'},1000);
-    f.then(function(h){clearInterval(tick);run(h)},function(){clearInterval(tick);m.textContent='Could not reach the game server. Refresh to try again.'});
+    var tick=setInterval(status,1000);
+    f.then(function(h){clearInterval(tick);run(h)},function(){clearInterval(tick);status();m.textContent='Could not reach the game server. Refresh to try again.\n\ndownload: '+(why.f||'-')+'   socket: '+(why.w||'-')});
   }
 })();
 </script></body></html>
