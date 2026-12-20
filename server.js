@@ -12,9 +12,19 @@ const IMMUNE_T = 3.5, FIRST_NOTAG = 2.5;
 const TICK_HZ = 20;
 const SPAWNS = 24;
 
+const fs = require('fs'), path = require('path');
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { 'content-type': 'text/plain' });
-  res.end(`taggad ok · ${rooms.size} rooms · ${[...rooms.values()].reduce((n, r) => n + r.players.size, 0)} players\n`);
+  const url = (req.url || '/').split('?')[0];
+  if (url === '/game') {                      // the game itself: update by replacing game.html in the repo
+    fs.readFile(path.join(__dirname, 'game.html'), (err, buf) => {
+      if (err) { res.writeHead(404, { 'access-control-allow-origin': '*' }); return res.end('no game uploaded yet'); }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'access-control-allow-origin': '*' });
+      res.end(buf);
+    });
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' });
+  res.end(`taggad ok · ${[...rooms.values()].reduce((n, r) => n + r.players.size, 0)} players\n`);
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048 });
 
@@ -28,16 +38,9 @@ function makeRoom(code, isPublic) {
   rooms.set(code, r);
   return r;
 }
-function findRoom(requested) {
-  if (requested) {
-    const code = requested.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-    if (!code) return findRoom('');
-    const r = rooms.get(code) || makeRoom(code, false);
-    return r.players.size < MAX_PLAYERS ? r : null;
-  }
-  for (const r of rooms.values()) if (r.isPublic && r.players.size < MAX_PLAYERS && r.phase === 'lobby') return r;
-  for (const r of rooms.values()) if (r.isPublic && r.players.size < MAX_PLAYERS) return r;
-  return makeRoom('PUB' + (nextId++).toString(36).toUpperCase(), true);
+function findRoom() {                       // one public lobby for everybody
+  const r = rooms.get('LOBBY') || makeRoom('LOBBY', true);
+  return r.players.size < MAX_PLAYERS ? r : null;
 }
 function send(ws, m) { if (ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function bcast(room, m, except) { const s = JSON.stringify(m); for (const p of room.players.values()) if (p.ws !== except && p.ws.readyState === 1) p.ws.send(s); }
@@ -93,7 +96,7 @@ wss.on('connection', ws => {
     if (++ws.msgs > 60 * 5) return;                          // crude flood guard, reset every 5 s below
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'hello' && !ws.room) {
-      const room = findRoom(clean(m.room, 8));
+      const room = findRoom();
       if (!room) return send(ws, { t: 'full' });
       ws.pid = nextId++; ws.room = room;
       const p = { ws, id: ws.pid, name: clean(m.name, 14) || 'Player', code: cleanCode(m.code), st: [0, 0, 0, 0, 0], itTime: 0, immune: 0 };
