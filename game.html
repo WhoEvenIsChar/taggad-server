@@ -111,10 +111,11 @@ summary{cursor:pointer;font-family:var(--mono);font-size:11px;text-transform:upp
       </div>
       <div class="hint">Three digits set red, green and blue. <b>900</b> is red, <b>090</b> is green, <b>999</b> is white.</div>
       <details id="netBox" open>
-        <summary>Online</summary>
+        <summary>Game mode</summary>
         <div style="display:flex;flex-direction:column;gap:8px">
+          <div><label>Rules (whoever walks into the portal picks)</label><select id="gmode" style="width:100%;padding:8px;background:#161616;color:#eee;border:1px solid #333;border-radius:4px"><option value="tag">Tag: tagging passes IT on</option><option value="infect">Infection: IT never goes away</option></select></div>
           <button class="btn" id="netGo">Join online</button>
-          <div class="hint" id="netStatus">Offline: playing with bots.</div>
+          <div class="hint" id="netStatus">Starting...</div>
         </div>
       </details>
       <details>
@@ -4050,7 +4051,7 @@ const S={
   sfx:LS.get('sfx',0.85),
   mus:LS.get('mus',0.5),
   srv:(new URLSearchParams(location.search).get('server'))||'wss://taggad-server.onrender.com',
-  room:LS.get('room',''),
+  play:LS.get('play','online'),gmode:LS.get('gmode','tag'),
   shadow:LS.get('shadow',true),
   fish:0.22                    // fixed: not a setting
 };
@@ -4382,11 +4383,12 @@ const Snd=(()=>{
     // threat: runners hear a heartbeat when IT closes in, IT hears a sonar ping that quickens near prey
     let threat=0;
     if(me&&G.state==='playing'){
-      if(!me.isIt&&G.it&&me.immuneT<=0){
-        const d=Math.hypot(G.it.pos.x-me.pos.x,G.it.pos.z-me.pos.z);threat=cl(1-d/24,0,1);
+      const ni=!me.isIt&&me.immuneT<=0?nearestIt(me.pos,me):null;
+      if(ni){
+        const d=Math.hypot(ni.pos.x-me.pos.x,ni.pos.z-me.pos.z);threat=cl(1-d/24,0,1);
         if(threat>0){hbT-=dt*(0.9+threat*1.5);if(hbT<=0){hbT=1;heart(threat)}}
       }else if(me.isIt){
-        let bd=99;for(const o of G.actors){if(o===me||o.immuneT>0)continue;bd=Math.min(bd,Math.hypot(o.pos.x-me.pos.x,o.pos.z-me.pos.z))}
+        let bd=99;for(const o of G.actors){if(o===me||o.immuneT>0||o.isIt)continue;bd=Math.min(bd,Math.hypot(o.pos.x-me.pos.x,o.pos.z-me.pos.z))}
         threat=cl(1-bd/16,0,1)*0.8;
         if(bd<16){pingT-=dt*(0.5+3*(1-bd/16));if(pingT<=0){pingT=1;sonar(1-bd/16)}}
       }
@@ -5109,7 +5111,7 @@ function stepActor(a,dt){
   if(wl>1){wx/=wl;wz/=wl}
   let maxSp=(inp.sprint&&!a.crouch)?SPRINT:WALK;
   if(a.crouch&&!a.sliding)maxSp=CROUCH_SPEED;
-  if(a.isBot)maxSp*=a.isIt?Math.max(a.ai.speedMul,0.96)*1.2:a.ai.speedMul;
+  if(a.isBot)maxSp*=a.isIt?Math.max(a.ai.speedMul,0.96)*(G.mode==='infect'?1.07:1.2):a.ai.speedMul;
 
   if(a.grounded){
     if(a.sliding){
@@ -5364,6 +5366,7 @@ function canSee(a,o){
   }
   return true;
 }
+function nearestIt(p,self){let b=null,bd=1e9;for(const o of G.actors){if(o===self||!o.isIt)continue;const d=Math.hypot(o.pos.x-p.x,o.pos.z-p.z);if(d<bd){bd=d;b=o}}return b}
 function botThink(a,dt,game){
   const ai=a.ai,inp=a.input;
   ai.t-=dt;
@@ -5375,18 +5378,18 @@ function botThink(a,dt,game){
       ai.look-=dt;
       if(ai.look<=0){
         ai.look=0.15;let bb=null,bd=1e9;
-        for(const o of others){if(o.immuneT>0)continue;if(!canSee(a,o))continue;const d=Math.hypot(o.pos.x-a.pos.x,o.pos.z-a.pos.z)+Math.abs(o.pos.y-a.pos.y)*1.5;if(d<bd){bd=d;bb=o}}
+        for(const o of others){if(o.immuneT>0||o.isIt)continue;if(!canSee(a,o))continue;const d=Math.hypot(o.pos.x-a.pos.x,o.pos.z-a.pos.z)+Math.abs(o.pos.y-a.pos.y)*1.5;if(d<bd){bd=d;bb=o}}
         if(bb){ai.tgt=bb;ai.lost=0}
         else if(ai.hunch>0){ai.hunch-=0.15}
         else{
           ai.lost+=0.15;if(ai.lost>2.2)ai.tgt=null;
           if(ai.lost>2.6){ // a hunch: head toward the nearest runner for a few seconds
-            let nb=null,nd=1e9;for(const o of others){if(o.immuneT>0)continue;const d=Math.hypot(o.pos.x-a.pos.x,o.pos.z-a.pos.z);if(d<nd){nd=d;nb=o}}
+            let nb=null,nd=1e9;for(const o of others){if(o.immuneT>0||o.isIt)continue;const d=Math.hypot(o.pos.x-a.pos.x,o.pos.z-a.pos.z);if(d<nd){nd=d;nb=o}}
             ai.tgt=nb;ai.lost=1.0;ai.hunch=3.5;
           }
         }
       }
-      const best=ai.tgt&&ai.tgt.immuneT<=0?ai.tgt:null;
+      const best=ai.tgt&&ai.tgt.immuneT<=0&&!ai.tgt.isIt?ai.tgt:null;
       if(best){
         chase=true;
         let tx=best.pos.x+best.vel.x*(ai.lost>0?0.9:0.6),tz=best.pos.z+best.vel.z*(ai.lost>0?0.9:0.6);
@@ -5396,9 +5399,10 @@ function botThink(a,dt,game){
         }
         gx=tx;gz=tz;
       }
-    }else if(game.it&&game.it!==a){
-      const d=Math.hypot(game.it.pos.x-a.pos.x,game.it.pos.z-a.pos.z);
-      if(d<34){flee=true;gx=a.pos.x+(a.pos.x-game.it.pos.x)/Math.max(d,0.1)*14;gz=a.pos.z+(a.pos.z-game.it.pos.z)/Math.max(d,0.1)*14;
+    }else if(!a.isIt&&nearestIt(a.pos,a)){
+      const fi=nearestIt(a.pos,a);
+      const d=Math.hypot(fi.pos.x-a.pos.x,fi.pos.z-a.pos.z);
+      if(d<34){flee=true;gx=a.pos.x+(a.pos.x-fi.pos.x)/Math.max(d,0.1)*14;gz=a.pos.z+(a.pos.z-fi.pos.z)/Math.max(d,0.1)*14;
         // bias toward map centre when near a wall
         gx=clamp(gx,-45,45);gz=clamp(gz,-45,45);
         if(Math.abs(a.pos.x)>42||Math.abs(a.pos.z)>42){gx=lerp(gx,0,0.6);gz=lerp(gz,0,0.6)}
@@ -5471,7 +5475,7 @@ function feed(txt){
 }
 const BOT_NAMES=['Bolt','Ziggy','Pixel','Moss','Nova','Jelly','Tango','Mochi','Rook','Echo'];
 const G={
-  state:'menu',actors:[],local:null,it:null,t:0,roundT:ROUND_LEN,countT:COUNT_LEN,resultT:0,acc:0,paused:false,
+  mode:'tag',state:'menu',actors:[],local:null,it:null,t:0,roundT:ROUND_LEN,countT:COUNT_LEN,resultT:0,acc:0,paused:false,
   lastCountInt:-1,flashT:0,debugCam:null
 };
 
@@ -5499,7 +5503,7 @@ function enterLobby(fresh){
   $('results').classList.add('hidden');$('hud').classList.remove('hidden');
   refreshLobbyUI();
 }
-function launchRound(){if(NET.on){const n=performance.now();if(n>NET.portalLock){NET.portalLock=n+1500;netSend({t:'portal'})}return}Snd.ui('play');resetRound();refreshLobbyUI()}
+function launchRound(){if(NET.on){const n=performance.now();if(n>NET.portalLock){NET.portalLock=n+1500;netSend({t:'portal',mode:S.gmode})}return}G.mode=S.gmode==='infect'?'infect':'tag';Snd.ui('play');resetRound();refreshLobbyUI()}
 function refreshLobbyUI(){
   const lob=G.state==='lobby';
   $('menu').classList.toggle('hidden',!(lob&&!locked&&!dragLook));
@@ -5517,7 +5521,7 @@ function startMatch(){
 }
 function resetRound(){
   const idx=G.actors.map((_,i)=>i).sort(()=>Math.random()-0.5);
-  G.actors.forEach((a,i)=>{placeAtSpawn(a,idx[i]);a.setIt(false);a.immuneT=0;a.noTagT=0;a.itTime=0;a.input.jump=false});
+  G.actors.forEach((a,i)=>{placeAtSpawn(a,idx[i]);a.setIt(false);a.immuneT=0;a.noTagT=0;a.itTime=0;a.infT=null;a.surv=0;a.input.jump=false});
   G.it=null;G.state='countdown';refreshLobbyUI();G.countT=COUNT_LEN;G.roundT=ROUND_LEN;G.lastCountInt=-1;G.lastWarn=-1;Snd.riser(COUNT_LEN);
   $('results').classList.add('hidden');
 }
@@ -5525,9 +5529,10 @@ function beginRound(){
   G.state='playing';
   const pick=G.actors[Math.random()*G.actors.length|0];
   makeIt(pick,null);pick.noTagT=2.5;
-  feed(pick.name+' is IT!');Snd.go();
+  feed(G.mode==='infect'?pick.name+' is patient zero!':pick.name+' is IT!');Snd.go();
 }
 function makeIt(a,from){
+  if(G.mode==='infect'){G.it=a;a.setIt(true);a.noTagT=Math.max(a.noTagT,0.5);a.immuneT=0;if(a.infT==null)a.infT=Math.max(0,ROUND_LEN-G.roundT);return}
   if(G.it)G.it.setIt(false);
   G.it=a;a.setIt(true);
   if(from){from.immuneT=IMMUNE_T;a.stunT=STUN_T;}
@@ -5537,15 +5542,26 @@ function doTag(att,vic){
   feed(att.name+' tagged '+vic.name);
   makeIt(vic,att);
   Snd.tag(att,vic);
+  if(G.mode==='infect'&&!NET.on&&G.state==='playing'&&G.actors.every(x=>x.isIt))endRound();
   if(vic===G.local||att===G.local){G.flashT=0.18;$('flash').style.opacity=.35;setTimeout(()=>$('flash').style.opacity=0,90)}
   if(vic===G.local){vic.pitchKick=0.12}
 }
-function endRound(){
+function endRound(pre){
   G.state='results';G.resultT=RESULT_LEN;
-  if(G.it)G.it.setIt(false);
-  const rank=G.actors.slice().sort((a,b)=>a.itTime-b.itTime);
-  let h='<h2>ROUND OVER</h2><table>';
-  rank.forEach((a,i)=>{h+=`<tr><td>${i+1}.</td><td>${esc(a.name)}${a===G.local?' (you)':''}</td><td>${a.itTime.toFixed(1)}s as IT</td></tr>`});
+  let h;
+  if(G.mode==='infect'){
+    if(!pre)for(const a of G.actors)a.surv=a.isIt?(a.infT||0):-1;
+    for(const a of G.actors)a.setIt(false);
+    const alive=G.actors.filter(a=>a.surv<0).length;
+    const rank=G.actors.slice().sort((x,y)=>(x.surv<0?1e9:x.surv)>(y.surv<0?1e9:y.surv)?-1:1);
+    h=`<h2>${alive?'SURVIVORS WIN':'EVERYONE IS INFECTED'}</h2><table>`;
+    rank.forEach((a,i)=>{const t=a.surv<0?'SURVIVED':a.surv<0.05?'patient zero':'lasted '+Math.floor(a.surv/60)+':'+String(Math.floor(a.surv%60)).padStart(2,'0');h+=`<tr><td>${i+1}.</td><td>${esc(a.name)}${a===G.local?' (you)':''}</td><td>${t}</td></tr>`});
+  }else{
+    if(G.it)G.it.setIt(false);
+    const rank=G.actors.slice().sort((a,b)=>a.itTime-b.itTime);
+    h='<h2>ROUND OVER</h2><table>';
+    rank.forEach((a,i)=>{h+=`<tr><td>${i+1}.</td><td>${esc(a.name)}${a===G.local?' (you)':''}</td><td>${a.itTime.toFixed(1)}s as IT</td></tr>`});
+  }
   h+='</table>';
   $('results').innerHTML=h;$('results').classList.remove('hidden');
   Snd.end();
@@ -5557,7 +5573,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
    Online play (talks to taggad-server): the server owns rounds + who is IT; everyone simulates themselves
    ========================================================================= */
 const NET={on:false,ws:null,id:0,room:'',peers:new Map(),sendT:0,fl:null,tagLock:0,portalLock:0};
-function netStatus(t){const e=$('netStatus');if(e)e.textContent=t;const b=$('netGo');if(b)b.textContent=NET.on||NET.ws?'Leave online':'Join online'}
+function netStatus(t){const e=$('netStatus');if(e)e.textContent=t;const b=$('netGo');if(b)b.textContent=NET.on||NET.ws?'Switch to bots (offline)':'Go online'}
 function netSend(m){const w=NET.ws;if(w&&w.readyState===1)w.send(JSON.stringify(m))}
 function netConnect(){
   let url=(S.srv||'').trim();
@@ -5596,7 +5612,7 @@ function netMsg(m){
       for(const q of m.players)if(q.id!==m.id)netAddPeer(q);
       G.it=null;enterLobby(false);
       if(m.ph==='countdown'||m.ph==='playing'){/* joined mid-round: wait in the lobby until the next one */}
-      netStatus('Online in room '+m.room+'. Walk into the red portal to start a round.');
+      netStatus('Online: everyone here plays together. Walk into the red portal to start a round.');
       requestLock();break}
     case 'join':if(NET.on&&!NET.peers.has(m.id)){const a=netAddPeer(m);feed(a.name+' joined')}break;
     case 'leave':{const a=NET.peers.get(m.id);if(a){feed(a.name+' left');if(G.it===a)G.it=null;a.destroy();G.actors.splice(G.actors.indexOf(a),1);NET.peers.delete(m.id)}break}
@@ -5611,16 +5627,17 @@ function netMsg(m){
       break}
     case 'phase':{
       if(m.ph==='countdown'){
-        G.actors.forEach(a=>{placeAtSpawn(a,(m.spawn&&m.spawn[a.netId])||0);a.setIt(false);a.immuneT=0;a.noTagT=0;a.itTime=0;a.tgt=null;a.tgtSeen=0});
+        G.mode=m.mode==='infect'?'infect':'tag';
+        G.actors.forEach(a=>{placeAtSpawn(a,(m.spawn&&m.spawn[a.netId])||0);a.setIt(false);a.immuneT=0;a.noTagT=0;a.itTime=0;a.infT=null;a.surv=0;a.tgt=null;a.tgtSeen=0});
         G.it=null;G.state='countdown';G.countT=m.left;G.roundT=ROUND_LEN;G.lastCountInt=-1;G.lastWarn=-1;Snd.riser(COUNT_LEN);
         $('results').classList.add('hidden');refreshLobbyUI();
       }else if(m.ph==='playing'){
         G.state='playing';G.roundT=m.left;const it=netActor(m.it);
-        if(it){makeIt(it,null);it.noTagT=2.5;feed(it.name+' is IT!')}Snd.go();
+        if(it){makeIt(it,null);it.noTagT=2.5;feed(G.mode==='infect'?it.name+' is patient zero!':it.name+' is IT!')}Snd.go();
       }else if(m.ph==='results'){
-        for(const [id,t] of m.rank){const a=netActor(id);if(a)a.itTime=t}
-        endRound();G.resultT=m.left;
-      }else if(m.ph==='lobby'){enterLobby(false);netStatus('Online in room '+NET.room+'. Walk into the red portal to start a round.')}
+        for(const [id,t] of m.rank){const a=netActor(id);if(a){a.itTime=t;a.surv=t}}
+        endRound(G.mode==='infect');G.resultT=m.left;
+      }else if(m.ph==='lobby'){enterLobby(false);netStatus('Online: everyone here plays together. Walk into the red portal to start a round.')}
       break}
     case 'tag':{
       const vic=netActor(m.v),att=netActor(m.a);if(!vic)break;
@@ -5733,7 +5750,7 @@ function simulate(dt){
   }else if(G.state==='playing'){
     G.roundT-=dt;
     {const wi=Math.ceil(G.roundT);if(wi!==G.lastWarn){G.lastWarn=wi;if(wi<=10&&wi>0)Snd.warn(wi)}}
-    if(G.it)G.it.itTime+=dt;
+    if(G.it&&G.mode!=='infect')G.it.itTime+=dt;
     if(G.roundT<=0){G.roundT=0;if(!NET.on)endRound()}
   }else if(G.state==='results'){
     G.resultT-=dt;
@@ -5752,19 +5769,24 @@ function simulate(dt){
     restoreInput(a);
   }
   // tagging
+  const inf=G.mode==='infect';
   if(NET.on){
-    const it=G.it,n=performance.now();
-    if(G.state==='playing'&&it&&it===G.local&&it.noTagT<=0&&n>NET.tagLock)for(const o of A){
-      if(o===it||!o.net||o.immuneT>0)continue;
+    const it=G.local,n=performance.now();
+    if(G.state==='playing'&&it&&it.isIt&&it.noTagT<=0&&n>NET.tagLock)for(const o of A){
+      if(o===it||!o.net||o.isIt||o.immuneT>0)continue;
       const dx=o.pos.x-it.pos.x,dz=o.pos.z-it.pos.z;
       if(dx*dx+dz*dz<(TAG_DIST+0.35)*(TAG_DIST+0.35)&&Math.abs(o.pos.y-it.pos.y)<1.3){netSend({t:'tag',v:o.netId});NET.tagLock=n+450;break}
     }
-  }else if(G.state==='playing'&&G.it&&G.it.noTagT<=0){
-    const it=G.it;
-    for(const o of A){
-      if(o===it||o.immuneT>0)continue;
-      const dx=o.pos.x-it.pos.x,dz=o.pos.z-it.pos.z;
-      if(dx*dx+dz*dz<TAG_DIST*TAG_DIST&&Math.abs((o.pos.y+0.8)-(it.pos.y+0.8))<1.3){doTag(it,o);break}
+  }else if(G.state==='playing'){
+    const its=inf?A.filter(x=>x.isIt):(G.it?[G.it]:[]);
+    for(const it of its){
+      if(it.noTagT>0)continue;
+      for(const o of A){
+        if(o===it||o.immuneT>0||o.isIt)continue;
+        const dx=o.pos.x-it.pos.x,dz=o.pos.z-it.pos.z;
+        if(dx*dx+dz*dz<TAG_DIST*TAG_DIST&&Math.abs((o.pos.y+0.8)-(it.pos.y+0.8))<1.3){doTag(it,o);break}
+      }
+      if(G.state!=='playing')break;
     }
   }
 }
@@ -5782,6 +5804,10 @@ function updateHUD(dt){
   else if(G.state==='countdown'){st.textContent='Get ready... find a spot to run';$('timer').textContent='';}
   else if(G.state==='playing'){
     if(l.stunT>0)st.textContent='Stunned... get ready';
+    else if(G.mode==='infect'){
+      const left=G.actors.filter(x=>!x.isIt).length;
+      st.textContent=l.isIt?(l.noTagT>0?"YOU'RE INFECTED... count to 3 then GO":`INFECTED! Spread it · ${left} left`):`SURVIVE! ${left} uninfected left`;
+    }
     else if(l.isIt)st.textContent=l.noTagT>0?"YOU'RE IT... count to 3 then GO":"YOU'RE IT! Touch someone";
     else if(l.immuneT>0)st.textContent='Safe for a moment. Keep running!';
     else st.textContent=G.it?`RUN! ${G.it.name} is IT`:'';
@@ -5791,8 +5817,10 @@ function updateHUD(dt){
   $('speed').textContent=l.speedH.toFixed(1)+' m/s'+(l.sliding?'  SLIDE':'');
   if(!$('sb').classList.contains('hidden')&&hudT<=0){
     hudT=0.2;
-    const rank=G.actors.slice().sort((a,b)=>a.itTime-b.itTime);
-    let h='<h3>TIME AS IT</h3><table>';
+    let rank=G.actors.slice().sort((a,b)=>a.itTime-b.itTime),h='<h3>TIME AS IT</h3><table>';
+    if(G.mode==='infect'&&G.state==='playing'){rank=G.actors.slice().sort((a,b)=>(a.isIt-b.isIt)||0);h='<h3>SURVIVORS</h3><table>';
+      for(const a of rank)h+=`<tr class="${a===l?'me':''} ${a.isIt?'it':''}"><td>${esc(a.name)}</td><td>${a.isIt?'infected':'alive'}</td></tr>`;
+      $('sb').innerHTML=h+'</table>';return}
     for(const a of rank)h+=`<tr class="${a===l?'me':''} ${a.isIt?'it':''}"><td>${esc(a.name)}</td><td>${a.itTime.toFixed(1)}s</td></tr>`;
     $('sb').innerHTML=h+'</table>';
   }
@@ -5922,7 +5950,9 @@ function play(){
 }
 $('play').addEventListener('click',play);
 $('startNow').addEventListener('click',()=>{saveSettings();launchRound();requestLock()});
-$('netGo').addEventListener('click',()=>{saveSettings();if(NET.on||NET.ws)netLeave(false);else netConnect()});
+$('gmode').value=S.gmode==='infect'?'infect':'tag';
+$('gmode').addEventListener('change',e=>{S.gmode=e.target.value;saveSettings()});
+$('netGo').addEventListener('click',()=>{if(NET.on||NET.ws){S.play='bots';saveSettings();netLeave(false)}else{S.play='online';saveSettings();netConnect()}});
 // menu sounds
 document.addEventListener('click',e=>{Snd.resume();const b=e.target.closest&&e.target.closest('button,summary');if(b&&b.id!=='play')Snd.ui('click')},true);
 let uiHoverEl=null;
@@ -5953,7 +5983,7 @@ function boot(){
       $('loading').classList.add('hidden');
       window.__taggad={NET,netConnect,netLeave,Snd,G,S,T,scene,camera,renderer,boxes,ramps,pads,SPAWNS,groundBelow,Actor,stepActor,animateActor,simulate,keys,startMatch,play,enterLobby,launchRound,LOBBY,PARTS,makeRig,botThink,
         get local(){return G.local}};
-      enterLobby(true);applyShadows();resize();requestAnimationFrame(frame);if(!/[?&]offline/.test(location.search))setTimeout(netConnect,400);
+      enterLobby(true);applyShadows();resize();requestAnimationFrame(frame);if(S.play!=='bots'&&!/[?&]offline/.test(location.search))setTimeout(netConnect,400);else netStatus('Offline: playing with bots.');
     }catch(e){$('loading').textContent='Error: '+e.message;console.error(e)}
   },err=>{$('loading').textContent='Could not load the player model';console.error(err)});
 }

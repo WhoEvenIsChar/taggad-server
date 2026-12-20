@@ -34,7 +34,7 @@ const clean = (s, n) => String(s ?? '').replace(/[<>&"]/g, '').slice(0, n);
 const cleanCode = c => (/^[0-9]{3}$/.test(c) ? c : '999');
 
 function makeRoom(code, isPublic) {
-  const r = { code, isPublic, players: new Map(), phase: 'lobby', left: 0, it: 0, lastTag: 0 };
+  const r = { code, isPublic, players: new Map(), phase: 'lobby', left: 0, it: 0, lastTag: 0, mode: 'tag' };
   rooms.set(code, r);
   return r;
 }
@@ -52,19 +52,22 @@ function setPhase(room, phase, extra = {}) {
     const ids = [...room.players.keys()].sort(() => Math.random() - 0.5);
     const base = Math.floor(Math.random() * SPAWNS);
     const spawn = {}; ids.forEach((id, i) => spawn[id] = (base + i * 5) % SPAWNS);
-    for (const p of room.players.values()) { p.itTime = 0; p.immune = 0; }
+    for (const p of room.players.values()) { p.itTime = 0; p.immune = 0; p.inf = false; p.infAt = -1; p.nt = 0; p.lastTag = 0; }
     room.it = 0;
-    bcast(room, { t: 'phase', ph: 'countdown', left: COUNT_LEN, spawn });
+    bcast(room, { t: 'phase', ph: 'countdown', left: COUNT_LEN, spawn, mode: room.mode });
   } else if (phase === 'playing') {
     room.left = ROUND_LEN;
     const ids = [...room.players.keys()];
     room.it = ids[Math.floor(Math.random() * ids.length)];
     room.itSince = Date.now(); room.noTag = FIRST_NOTAG;
+    if (room.mode === 'infect') { const z = room.players.get(room.it); z.inf = true; z.infAt = 0; z.nt = FIRST_NOTAG; }
     bcast(room, { t: 'phase', ph: 'playing', left: ROUND_LEN, it: room.it });
   } else if (phase === 'results') {
     room.left = RESULT_LEN;
     flushItTime(room);
-    const rank = [...room.players.entries()].map(([id, p]) => [id, +p.itTime.toFixed(1)]).sort((a, b) => a[1] - b[1]);
+    const rank = room.mode === 'infect'
+      ? [...room.players.entries()].map(([id, p]) => [id, p.inf ? +Math.max(0, p.infAt).toFixed(1) : -1])
+      : [...room.players.entries()].map(([id, p]) => [id, +p.itTime.toFixed(1)]).sort((a, b) => a[1] - b[1]);
     bcast(room, { t: 'phase', ph: 'results', left: RESULT_LEN, rank });
   } else if (phase === 'lobby') {
     room.it = 0;
@@ -82,6 +85,15 @@ function removePlayer(ws) {
   bcast(room, { t: 'leave', id: ws.pid });
   if (room.players.size === 0) { rooms.delete(room.code); return; }
   if (room.phase !== 'lobby' && room.players.size < 1) setPhase(room, 'lobby');
+  if (room.phase === 'playing' && room.mode === 'infect') {
+    const ps = [...room.players.values()];
+    if (ps.every(q => q.inf)) setPhase(room, 'results');
+    else if (!ps.some(q => q.inf)) {                 // every infected player left: infect somebody new
+      const z = ps[Math.floor(Math.random() * ps.length)]; z.inf = true; z.infAt = ROUND_LEN - room.left; z.nt = 0.5;
+      bcast(room, { t: 'tag', a: 0, v: z.id });
+    }
+    return;
+  }
   if (room.phase === 'playing' && room.it === ws.pid) {            // IT left: hand it to someone else
     const ids = [...room.players.keys()];
     room.it = ids[Math.floor(Math.random() * ids.length)]; room.itSince = Date.now(); room.noTag = FIRST_NOTAG;
@@ -115,7 +127,16 @@ wss.on('connection', ws => {
       p.name = clean(m.name, 14) || p.name; p.code = cleanCode(m.code);
       bcast(room, { t: 'prof', id: p.id, n: p.name, c: p.code }, ws);
     } else if (m.t === 'portal') {
-      if (room.phase === 'lobby') setPhase(room, 'countdown');
+      if (room.phase === 'lobby') { room.mode = m.mode === 'infect' ? 'infect' : 'tag'; setPhase(room, 'countdown'); }
+    } else if (m.t === 'tag' && room.mode === 'infect') {
+      if (room.phase !== 'playing' || !p.inf || p.nt > 0) return;
+      const v = room.players.get(m.v | 0); if (!v || v === p || v.inf || !p.s || !v.s) return;
+      const now = Date.now(); if (now - p.lastTag < TAG_COOLDOWN * 1000) return;
+      const dx = v.s[0] - p.s[0], dz = v.s[2] - p.s[2], dy = v.s[1] - p.s[1];
+      if (dx * dx + dz * dz > TAG_RANGE * TAG_RANGE || Math.abs(dy) > 2.6) return;
+      p.lastTag = now; v.inf = true; v.infAt = ROUND_LEN - room.left; v.nt = 0.5;
+      bcast(room, { t: 'tag', a: p.id, v: v.id });
+      if ([...room.players.values()].every(q => q.inf)) setPhase(room, 'results');
     } else if (m.t === 'tag') {
       if (room.phase !== 'playing' || room.it !== p.id || room.noTag > 0) return;
       const v = room.players.get(m.v | 0); if (!v || v === p || !p.s || !v.s) return;
@@ -137,7 +158,7 @@ let last = Date.now();
 setInterval(() => {
   const now = Date.now(), dt = (now - last) / 1000; last = now;
   for (const room of rooms.values()) {
-    for (const p of room.players.values()) if (p.immune > 0) p.immune -= dt;
+    for (const p of room.players.values()) { if (p.immune > 0) p.immune -= dt; if (p.nt > 0) p.nt -= dt; }
     if (room.noTag > 0) room.noTag -= dt;
     if (room.phase === 'countdown') { room.left -= dt; if (room.left <= 0) setPhase(room, 'playing'); }
     else if (room.phase === 'playing') { room.left -= dt; if (room.left <= 0) setPhase(room, 'results'); }
