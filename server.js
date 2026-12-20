@@ -54,6 +54,7 @@ function send(ws, m) { if (ws.readyState === 1) ws.send(JSON.stringify(m)); }
 function bcast(room, m, except) { const s = JSON.stringify(m); for (const p of room.players.values()) if (p.ws !== except && p.ws.readyState === 1) p.ws.send(s); }
 
 function setPhase(room, phase, extra = {}) {
+  if (room.phase === 'playing') flushItTime(room);   // bank the current IT's time before the phase changes
   room.phase = phase;
   if (phase === 'countdown') {
     room.left = COUNT_LEN;

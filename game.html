@@ -5719,24 +5719,29 @@ document.addEventListener('mousemove',e=>{
   G.local.yaw-=e.movementX*s;
   G.local.pitch=clamp(G.local.pitch-e.movementY*s,-1.5,1.5);
 });
+let lockFails=0;
+function lockFailed(){lockFails++;if(lockFails>=3){dragLook=true;showPause(false)}refreshLobbyUI()}
 function requestLock(){
   Snd.resume();
+  // browsers only allow this right after a click or key press; asking at any other moment just errors
+  if(navigator.userActivation&&!navigator.userActivation.isActive)return;
   const p=canvas.requestPointerLock&&canvas.requestPointerLock();
-  if(p&&p.catch)p.catch(()=>{dragLook=true;showPause(false);refreshLobbyUI()});
+  if(p&&p.catch)p.catch(lockFailed);
 }
 document.addEventListener('pointerlockchange',()=>{
   locked=document.pointerLockElement===canvas;
+  if(locked){lockFails=0;dragLook=false}
   if(G.state==='menu')return;
   if(G.state==='lobby'){showPause(false);refreshLobbyUI();return}
   showPause(!locked&&!dragLook);
 });
-document.addEventListener('pointerlockerror',()=>{dragLook=true;showPause(false);refreshLobbyUI()});
+document.addEventListener('pointerlockerror',lockFailed);
 function showPause(on){
   G.paused=on&&PAUSE_ON_UNLOCK;
   $('pause').classList.toggle('hidden',!on);
 }
 $('pause').addEventListener('click',()=>{requestLock()});
-canvas.addEventListener('mousedown',()=>{if(G.state!=='menu'&&!locked&&!dragLook)requestLock()});
+canvas.addEventListener('mousedown',()=>{if(G.state!=='menu'&&!locked)requestLock()});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 
 function readLocalInput(a){
