@@ -91,7 +91,7 @@ summary{cursor:pointer;font-family:var(--mono);font-size:11px;text-transform:upp
   <div id="sb" class="hidden"></div>
 </div>
 <div id="count" class="hidden"></div>
-<div id="lobbyHint" class="hidden">Walk into the red portal to start a round &nbsp;&middot;&nbsp; Esc to customize</div>
+<div id="lobbyHint" class="hidden">Walk into a portal to play &nbsp;&middot;&nbsp; Esc to customize</div>
 <div id="results" class="hidden"></div>
 <div id="pause" class="hidden"><h2>PAUSED</h2><p>Click to jump back in</p></div>
 
@@ -111,10 +111,8 @@ summary{cursor:pointer;font-family:var(--mono);font-size:11px;text-transform:upp
       </div>
       <div class="hint">Three digits set red, green and blue. <b>900</b> is red, <b>090</b> is green, <b>999</b> is white.</div>
       <details id="netBox" open>
-        <summary>Game mode</summary>
+        <summary>Connection</summary>
         <div style="display:flex;flex-direction:column;gap:8px">
-          <div><label>Rules (whoever walks into the portal picks)</label><select id="gmode" style="width:100%;padding:8px;background:#161616;color:#eee;border:1px solid #333;border-radius:4px"><option value="tag">Tag: tagging passes IT on</option><option value="infect">Infection: IT never goes away</option></select></div>
-          <button class="btn" id="netGo">Join online</button>
           <div class="hint" id="netStatus">Starting...</div>
         </div>
       </details>
@@ -4616,7 +4614,7 @@ function addPad(x,z,v=17.5,y=0){
   const cone=new T.Mesh(new T.ConeGeometry(0.34,0.7,4),new T.MeshBasicMaterial({color:0xd4231a}));cone.position.set(x,y+0.55,z);mapGroup.add(cone);
   pads.push({x,z,y,v,r:1.25});padFx.push({cone,y:y+0.55,ph:Math.random()*6});
 }
-function updatePads(t){if(typeof LOBBY!=='undefined'&&LOBBY.fx){const f=LOBBY.fx;f.arrow.position.y=1.6+Math.sin(t*3)*0.25;f.arrow.rotation.y=t*1.8;f.beam.material.opacity=0.14+0.06*Math.sin(t*2.4);f.ring.scale.setScalar(1+0.03*Math.sin(t*4))}
+function updatePads(t){if(typeof LOBBY!=='undefined'&&LOBBY.fx){for(const f of LOBBY.fx){f.arrow.position.y=1.6+Math.sin(t*3)*0.25;f.arrow.rotation.y=t*1.8;f.beam.material.opacity=0.14+0.06*Math.sin(t*2.4);f.ring.scale.setScalar(1+0.03*Math.sin(t*4))}}
   for(const p of padFx){p.cone.position.y=p.y+Math.sin(t*3.2+p.ph)*0.16;p.cone.rotation.y=t*1.6+p.ph}}
 
 (function buildMap(){
@@ -4736,21 +4734,32 @@ const LZ=200,LOBBY={x:0,z:LZ-15,r:2.4,fx:null};
   W(11,0,LZ+8,20,3.0,LZ+20,C.sun);addRamp(12,LZ-4,18,LZ+8,0,3.0,'z+',C.ramp);
   W(-19.9,0,LZ-4,-15,1.3,LZ,C.mint);W(-19.9,0,LZ+1,-15,2.6,LZ+5,C.lav);
   addPad(-8,LZ+11,17.5,0);
-  // portal
-  const red=new T.MeshBasicMaterial({color:0xd4231a});
-  const ring=new T.Mesh(new T.CylinderGeometry(LOBBY.r+0.5,LOBBY.r+0.5,0.12,32),red);ring.position.set(LOBBY.x,0.06,LOBBY.z);mapGroup.add(ring);
-  const core=new T.Mesh(new T.CylinderGeometry(LOBBY.r,LOBBY.r,0.14,32),blockMat(0x131315));core.position.set(LOBBY.x,0.07,LOBBY.z);mapGroup.add(core);
-  const beam=new T.Mesh(new T.CylinderGeometry(LOBBY.r-0.2,LOBBY.r-0.2,13,32,1,true),new T.MeshBasicMaterial({color:0xd4231a,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide}));
-  beam.position.set(LOBBY.x,6.5,LOBBY.z);mapGroup.add(beam);
-  const arrow=new T.Mesh(new T.ConeGeometry(0.7,1.2,4),red);arrow.position.set(LOBBY.x,1.6,LOBBY.z);mapGroup.add(arrow);
-  LOBBY.fx={beam,arrow,ring};
-  // sign
+  // four portals along the north wall: online tag / online infection / bots tag / bots infection
+  const defs=[{x:-12,mode:'tag',net:true,title:'TAG',sub:'ONLINE',col:0xd4231a,css:'#d4231a'},{x:-4,mode:'infect',net:true,title:'INFECTION',sub:'ONLINE',col:0xd4231a,css:'#d4231a'},
+              {x:4,mode:'tag',net:false,title:'TAG',sub:'VS BOTS',col:0xcfcfcc,css:'#cfcfcc'},{x:12,mode:'infect',net:false,title:'INFECTION',sub:'VS BOTS',col:0xcfcfcc,css:'#cfcfcc'}];
+  LOBBY.portals=[];LOBBY.fx=[];
+  for(const d of defs){
+    const mat=new T.MeshBasicMaterial({color:d.col});
+    const ring=new T.Mesh(new T.CylinderGeometry(LOBBY.r+0.5,LOBBY.r+0.5,0.12,32),mat);ring.position.set(d.x,0.06,LOBBY.z);mapGroup.add(ring);
+    const core=new T.Mesh(new T.CylinderGeometry(LOBBY.r,LOBBY.r,0.14,32),blockMat(0x131315));core.position.set(d.x,0.07,LOBBY.z);mapGroup.add(core);
+    const beam=new T.Mesh(new T.CylinderGeometry(LOBBY.r-0.2,LOBBY.r-0.2,13,32,1,true),new T.MeshBasicMaterial({color:d.col,transparent:true,opacity:0.18,depthWrite:false,side:T.DoubleSide}));
+    beam.position.set(d.x,6.5,LOBBY.z);mapGroup.add(beam);
+    const arrow=new T.Mesh(new T.ConeGeometry(0.7,1.2,4),mat);arrow.position.set(d.x,1.6,LOBBY.z);mapGroup.add(arrow);
+    LOBBY.fx.push({beam,arrow,ring,x:d.x});LOBBY.portals.push(d);
+    const c2=document.createElement('canvas');c2.width=512;c2.height=256;const q=c2.getContext('2d');
+    q.fillStyle='#131315';q.fillRect(0,0,512,256);q.fillStyle=d.css;q.fillRect(0,0,12,256);
+    q.fillStyle='#f2f2f0';q.textAlign='center';q.font=(d.title.length>5?'900 72px':'900 110px')+' system-ui,Arial';q.fillText(d.title,262,135);
+    q.fillStyle=d.css;q.font='700 44px monospace';q.fillText(d.sub,262,205);
+    const t2=new T.CanvasTexture(c2);t2.encoding=T.sRGBEncoding;
+    const sg=new T.Mesh(new T.PlaneGeometry(6.4,3.2),new T.MeshBasicMaterial({map:t2}));sg.position.set(d.x,4.4,LZ-19.85);mapGroup.add(sg);
+  }
+  // title sign
   const cv=document.createElement('canvas');cv.width=1024;cv.height=256;const g=cv.getContext('2d');
   g.fillStyle='#131315';g.fillRect(0,0,1024,256);g.fillStyle='#d4231a';g.fillRect(0,0,16,256);
   g.fillStyle='#f2f2f0';g.font='900 110px system-ui,Arial';g.textAlign='center';g.fillText('TAGGAD',530,130);
-  g.fillStyle='#8c8c90';g.font='700 38px monospace';g.fillText('STEP INTO THE PORTAL TO PLAY',530,200);
+  g.fillStyle='#8c8c90';g.font='700 38px monospace';g.fillText('PICK A PORTAL TO PLAY',530,200);
   const tx=new T.CanvasTexture(cv);tx.encoding=T.sRGBEncoding;
-  const sign=new T.Mesh(new T.PlaneGeometry(14,3.5),new T.MeshBasicMaterial({map:tx}));sign.position.set(0,4.6,LZ-19.85);mapGroup.add(sign);
+  const sign=new T.Mesh(new T.PlaneGeometry(10,2.5),new T.MeshBasicMaterial({map:tx}));sign.position.set(0,8.6,LZ-19.85);mapGroup.add(sign);
 })();
 
 /* spawns: clear ground, spread out as far from each other as possible */
@@ -5503,7 +5512,14 @@ function enterLobby(fresh){
   $('results').classList.add('hidden');$('hud').classList.remove('hidden');
   refreshLobbyUI();
 }
-function launchRound(){if(NET.on){const n=performance.now();if(n>NET.portalLock){NET.portalLock=n+1500;netSend({t:'portal',mode:S.gmode})}return}G.mode=S.gmode==='infect'?'infect':'tag';Snd.ui('play');resetRound();refreshLobbyUI()}
+function launchRound(mode,wantNet){
+  mode=mode==='infect'||mode==='tag'?mode:(S.gmode==='infect'?'infect':'tag');
+  const n=performance.now();
+  if(wantNet===true&&!NET.on){if(NET.ws||n<NET.portalLock)return;NET.portalLock=n+3000;S.play='online';saveSettings();netConnect();NET.pending=mode;return}
+  if(wantNet===false&&(NET.on||NET.ws)){S.play='bots';saveSettings();netLeave(false)}
+  if(NET.on){if(n>NET.portalLock){NET.portalLock=n+1500;netSend({t:'portal',mode})}return}
+  G.mode=mode;Snd.ui('play');resetRound();refreshLobbyUI()
+}
 function refreshLobbyUI(){
   const lob=G.state==='lobby';
   $('menu').classList.toggle('hidden',!(lob&&!locked&&!dragLook));
@@ -5572,8 +5588,8 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 /* =========================================================================
    Online play (talks to taggad-server): the server owns rounds + who is IT; everyone simulates themselves
    ========================================================================= */
-const NET={on:false,ws:null,id:0,room:'',peers:new Map(),sendT:0,fl:null,tagLock:0,portalLock:0};
-function netStatus(t){const e=$('netStatus');if(e)e.textContent=t;const b=$('netGo');if(b)b.textContent=NET.on||NET.ws?'Switch to bots (offline)':'Go online'}
+const NET={on:false,ws:null,id:0,room:'',peers:new Map(),sendT:0,fl:null,tagLock:0,portalLock:0,pending:null};
+function netStatus(t){const e=$('netStatus');if(e)e.textContent=t;}
 function netSend(m){const w=NET.ws;if(w&&w.readyState===1)w.send(JSON.stringify(m))}
 function netConnect(){
   let url=(S.srv||'').trim();
@@ -5591,6 +5607,7 @@ function netConnect(){
   netStatus('Connecting... the server may be waking up (up to about a minute).');
 }
 function netLeave(silent){
+  NET.pending=null;
   const ws=NET.ws;NET.ws=null;if(ws){try{ws.close()}catch(e){}}
   const was=NET.on;NET.on=false;NET.peers.clear();NET.id=0;NET.room='';
   if(was)enterLobby(true);
@@ -5612,8 +5629,10 @@ function netMsg(m){
       for(const q of m.players)if(q.id!==m.id)netAddPeer(q);
       G.it=null;enterLobby(false);
       if(m.ph==='countdown'||m.ph==='playing'){/* joined mid-round: wait in the lobby until the next one */}
-      netStatus('Online: everyone here plays together. Walk into the red portal to start a round.');
-      requestLock();break}
+      netStatus('Online: everyone here plays together. Walk into an online portal to start a round.');
+      requestLock();
+      if(NET.pending){const pm=NET.pending;NET.pending=null;netSend({t:'portal',mode:pm})}
+      break}
     case 'join':if(NET.on&&!NET.peers.has(m.id)){const a=netAddPeer(m);feed(a.name+' joined')}break;
     case 'leave':{const a=NET.peers.get(m.id);if(a){feed(a.name+' left');if(G.it===a)G.it=null;a.destroy();G.actors.splice(G.actors.indexOf(a),1);NET.peers.delete(m.id)}break}
     case 'prof':{const a=NET.peers.get(m.id);if(a){a.name=m.n;a.setColor(m.c)}break}
@@ -5637,7 +5656,7 @@ function netMsg(m){
       }else if(m.ph==='results'){
         for(const [id,t] of m.rank){const a=netActor(id);if(a){a.itTime=t;a.surv=t}}
         endRound(G.mode==='infect');G.resultT=m.left;
-      }else if(m.ph==='lobby'){enterLobby(false);netStatus('Online: everyone here plays together. Walk into the red portal to start a round.')}
+      }else if(m.ph==='lobby'){enterLobby(false);netStatus('Online: everyone here plays together. Walk into an online portal to start a round.')}
       break}
     case 'tag':{
       const vic=netActor(m.v),att=netActor(m.a);if(!vic)break;
@@ -5756,7 +5775,7 @@ function simulate(dt){
     G.resultT-=dt;
     if(G.resultT<=0&&!NET.on)enterLobby(false);
   }else if(G.state==='lobby'){
-    const l=G.local;if(l&&l.pos.y<0.6&&Math.hypot(l.pos.x-LOBBY.x,l.pos.z-LOBBY.z)<LOBBY.r)launchRound();
+    const l=G.local;if(l&&l.pos.y<0.6)for(const d of LOBBY.portals){if(Math.hypot(l.pos.x-d.x,l.pos.z-LOBBY.z)<LOBBY.r){launchRound(d.mode,d.net);break}}
   }
   const frozen=G.state==='results';
   for(const a of A){
@@ -5800,7 +5819,7 @@ function updateHUD(dt){
   $('timer').textContent=G.state==='playing'||G.state==='results'?`${mm+(ss===60?1:0)}:${String(ss===60?0:ss).padStart(2,'0')}`:'';
   const st=$('status');
   st.classList.toggle('it',l.isIt);
-  if(G.state==='lobby'){st.textContent=NET.on?`Lobby · room ${NET.room} · ${G.actors.length} player${G.actors.length>1?'s':''}`:'Lobby';st.classList.remove('it')}
+  if(G.state==='lobby'){st.textContent=NET.on?`Online · ${G.actors.length} player${G.actors.length>1?'s':''}`:(NET.ws?'Connecting...':'Lobby · vs bots');st.classList.remove('it')}
   else if(G.state==='countdown'){st.textContent='Get ready... find a spot to run';$('timer').textContent='';}
   else if(G.state==='playing'){
     if(l.stunT>0)st.textContent='Stunned... get ready';
@@ -5950,9 +5969,6 @@ function play(){
 }
 $('play').addEventListener('click',play);
 $('startNow').addEventListener('click',()=>{saveSettings();launchRound();requestLock()});
-$('gmode').value=S.gmode==='infect'?'infect':'tag';
-$('gmode').addEventListener('change',e=>{S.gmode=e.target.value;saveSettings()});
-$('netGo').addEventListener('click',()=>{if(NET.on||NET.ws){S.play='bots';saveSettings();netLeave(false)}else{S.play='online';saveSettings();netConnect()}});
 // menu sounds
 document.addEventListener('click',e=>{Snd.resume();const b=e.target.closest&&e.target.closest('button,summary');if(b&&b.id!=='play')Snd.ui('click')},true);
 let uiHoverEl=null;
