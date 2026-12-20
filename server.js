@@ -23,7 +23,15 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' });
+  if (url === '/' || url === '/index.html') {   // the loader page, so a plain link works too
+    fs.readFile(path.join(__dirname, 'index.html'), (err, buf) => {
+      if (err) { res.writeHead(404); return res.end('no loader'); }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+      res.end(buf);
+    });
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*' });
   res.end(`taggad ok · ${[...rooms.values()].reduce((n, r) => n + r.players.size, 0)} players\n`);
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048 });

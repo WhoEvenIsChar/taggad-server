@@ -5591,18 +5591,21 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const NET={on:false,ws:null,id:0,room:'',peers:new Map(),sendT:0,fl:null,tagLock:0,portalLock:0,pending:null};
 function netStatus(t){const e=$('netStatus');if(e)e.textContent=t;}
 function netSend(m){const w=NET.ws;if(w&&w.readyState===1)w.send(JSON.stringify(m))}
-function netConnect(){
+function netConnect(retry){
+  if(!retry)NET.retry=0;
   let url=(S.srv||'').trim();
   if(!url){netStatus('Type the server address first.');return}
   if(!/^wss?:\/\//i.test(url))url='wss://'+url;
-  netLeave(true);
-  netStatus('Connecting... the server may be waking up (up to about a minute).');
+  const keep=NET.pending;netLeave(true);NET.pending=keep;
+  netStatus(retry?'Waking the server up... try '+retry+' (free servers sleep when idle, this can take a minute or two).':'Connecting... the server may be waking up (up to about a minute).');
   let ws;try{ws=new WebSocket(url)}catch(e){netStatus('That address does not look right.');return}
   NET.ws=ws;let opened=false;
-  const to=setTimeout(()=>{if(!opened&&NET.ws===ws){netStatus('The server did not answer.');netLeave(true)}},45000);
+  const to=setTimeout(()=>{if(!opened&&NET.ws===ws){try{ws.close()}catch(e){}}},45000);
   ws.onopen=()=>{opened=true;clearTimeout(to);ws.send(JSON.stringify({t:'hello',name:S.name,code:S.code,room:''}))};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}netMsg(m)};
-  ws.onclose=()=>{clearTimeout(to);if(NET.ws===ws){const was=NET.on;netLeave(true);netStatus(was?'Disconnected. Back to offline mode.':(opened?'Connection closed.':'Could not connect to that address.'))}};
+  ws.onclose=()=>{clearTimeout(to);if(NET.ws===ws){const was=NET.on;
+    if(!opened&&(NET.retry||0)<14&&S.play!=='bots'){const r=(NET.retry=(NET.retry||0)+1);const keep2=NET.pending;netLeave(true);NET.pending=keep2;netStatus('Waking the server up... try '+r+' (free servers sleep when idle, this can take a minute or two).');setTimeout(()=>{if(!NET.on&&!NET.ws&&S.play!=='bots')netConnect(r)},5000);return}
+    netLeave(true);netStatus(was?'Disconnected. Back to offline mode.':(opened?'Connection closed.':'Could not connect to that address.'))}};
   ws.onerror=()=>{};
   netStatus('Connecting... the server may be waking up (up to about a minute).');
 }

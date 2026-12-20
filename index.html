@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Taggad</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#0b0b0b;color:#cfcfcf;font:14px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;text-align:center}b{letter-spacing:.3em;color:#fff;font-size:22px}small{display:block;margin-top:10px;color:#777}</style></head>
+<body><div><b>TAGGAD</b><small id="m">Getting the latest version...</small></div>
+<script>
+(function(){
+  var q=new URLSearchParams(location.search).get('src');
+  var SRC=q||(/onrender\.com$/.test(location.hostname)?'/game':'https://taggad-server.onrender.com/game');
+  var KEY='taggad_cache_v1',m=document.getElementById('m'),started=false;
+  function run(html){ if(started)return; started=true; document.open(); document.write(html); document.close(); }
+  function cached(){ try{return localStorage.getItem(KEY)}catch(e){return null} }
+  var have=cached(), t0=Date.now(), stop=false;
+  function once(){
+    return fetch(SRC+(SRC.indexOf('?')<0?'?':'&')+'t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text()}).then(function(h){
+      if(h.length<10000)throw new Error('bad');
+      try{localStorage.setItem(KEY,h)}catch(e){}
+      return h;
+    });
+  }
+  // a sleeping free server answers with errors or nothing for a minute or two: keep retrying instead of giving up
+  function fresh(){
+    return new Promise(function(ok,fail){
+      var n=0;
+      (function go(){
+        once().then(ok,function(){ n++; if(stop||Date.now()-t0>240000){fail();return} setTimeout(go,3000) });
+      })();
+    });
+  }
+  var f=fresh();
+  if(have){
+    var tm=setTimeout(function(){stop=true;run(have)},5000);
+    f.then(function(h){clearTimeout(tm);run(h)},function(){clearTimeout(tm);run(have)});
+  }else{
+    var tick=setInterval(function(){m.textContent='Waking the game server... '+Math.round((Date.now()-t0)/1000)+'s (it sleeps when nobody plays, first load can take a minute or two)'},1000);
+    f.then(function(h){clearInterval(tick);run(h)},function(){clearInterval(tick);m.textContent='Could not reach the game server. Refresh to try again.'});
+  }
+})();
+</script></body></html>
